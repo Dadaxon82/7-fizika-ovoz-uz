@@ -1,0 +1,61 @@
+# Fizika 7 sahifalarining to‘liq ovozi (MP3). Matn va dastur asosiy ombordan olinadi: Dadaxon82/7-Fizika.
+# Actions → «Ovoz yaratish» → Run workflow. Faqat yetishmagan yoki matni o‘zgargan bo‘laklar yaratiladi.
+name: Ovoz yaratish
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "asosiy omborning tarmog‘i"
+        type: string
+        default: main
+      boblar:
+        description: "bob raqamlari, JSON ro‘yxat"
+        type: string
+        default: "[1,2,3,4,5,6,7,8]"
+      sahifa:
+        description: "faqat bitta sahifa (sinov uchun), masalan mavzu-3-3"
+        type: string
+        default: ""
+permissions:
+  contents: write
+  pages: write
+jobs:
+  ovoz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        bob: ${{ fromJSON(inputs.boblar) }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: ovoz }
+      - uses: actions/checkout@v4
+        with: { repository: Dadaxon82/7-Fizika, ref: "${{ inputs.ref }}", path: asosiy }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install beautifulsoup4 "edge-tts>=7" && sudo apt-get install -y ffmpeg
+      - name: MP3
+        timeout-minutes: 300  # vaqt tugasa ham tayyorlari quyida commit qilinsin
+        env:
+          OVOZ_CHIQISH: ${{ github.workspace }}/ovoz
+          SAHIFA: ${{ inputs.sahifa }}
+        run: |
+          if [ -n "$SAHIFA" ]; then [[ $SAHIFA =~ ^[a-z0-9-]+$ ]] || exit 1; q="--sahifa=$SAHIFA"; else q="--yangi --bob=${{ matrix.bob }}"; fi
+          python3 asosiy/tools/ovoz.py audio --jins m --til=uz $q
+      - name: Commit
+        if: ${{ !cancelled() }}
+        working-directory: ovoz
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A audio
+          if git diff --cached --quiet; then echo "O‘zgarish yo‘q"; exit 0; fi
+          git commit -m "Ovoz: ${SAHIFA:-${{ matrix.bob }}-bob}"
+          ok=; for i in 1 2 3 4 5 6 7 8; do git pull --rebase origin main && git push && ok=1 && break; sleep $((RANDOM % 15 + 5)); done; [ -n "$ok" ]
+      - name: Saytni yangilash
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${{ github.repository }}/pages/builds" || true
